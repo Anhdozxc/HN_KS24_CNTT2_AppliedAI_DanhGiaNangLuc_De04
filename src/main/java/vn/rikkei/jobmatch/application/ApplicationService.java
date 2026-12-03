@@ -1,11 +1,13 @@
 package vn.rikkei.jobmatch.application;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.rikkei.jobmatch.common.BadRequestException;
 import vn.rikkei.jobmatch.common.BusinessException;
 import vn.rikkei.jobmatch.common.ResourceNotFoundException;
 import vn.rikkei.jobmatch.job.Job;
@@ -64,5 +66,22 @@ public class ApplicationService {
             app.getJob().setStatus("CLOSED");
         }
         return ApplicationResponse.from(applicationRepository.save(app));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApplicationResponse> getByJob(Long jobId, String status) {
+        if (!jobRepository.existsById(jobId)) {
+            throw new ResourceNotFoundException("Không tìm thấy tin tuyển dụng id=" + jobId);
+        }
+        List<JobApplication> applications;
+        if (status == null || status.isBlank()) {
+            applications = applicationRepository.findByJobIdOrderByAppliedAtAscIdAsc(jobId);
+        } else {
+            if (!ALLOWED_TRANSITIONS.containsKey(status)) {
+                throw new BadRequestException("Trạng thái hồ sơ không hợp lệ: " + status);
+            }
+            applications = applicationRepository.findByJobIdAndStatusOrderByAppliedAtAscIdAsc(jobId, status);
+        }
+        return applications.stream().map(ApplicationResponse::from).toList();
     }
 }
