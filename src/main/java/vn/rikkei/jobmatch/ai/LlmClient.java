@@ -1,7 +1,6 @@
 package vn.rikkei.jobmatch.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -10,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,8 @@ import vn.rikkei.jobmatch.common.BusinessException;
 
 @Component
 public class LlmClient {
+
+    private static final Logger log = LoggerFactory.getLogger(LlmClient.class);
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -62,20 +65,24 @@ public class LlmClient {
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
-                        "Dịch vụ AI tạm thời không phản hồi");
+                log.warn("Dich vu LLM tra ma HTTP {}", response.statusCode());
+                throw unavailable();
             }
             return response.body();
         } catch (BusinessException ex) {
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
-                    "Dịch vụ AI tạm thời không phản hồi");
-        } catch (IOException | IllegalArgumentException ex) {
-            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
-                    "Dịch vụ AI tạm thời không phản hồi");
+            throw unavailable();
+        } catch (Exception ex) {
+            log.warn("Loi ket noi dich vu LLM: {}", ex.getClass().getSimpleName());
+            throw unavailable();
         }
+    }
+
+    private static BusinessException unavailable() {
+        return new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE",
+                "Dịch vụ AI tạm thời không phản hồi");
     }
 
     private static String normalizeBaseUrl(String baseUrl) {

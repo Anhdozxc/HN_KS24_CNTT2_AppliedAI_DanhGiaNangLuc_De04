@@ -3,6 +3,7 @@ package vn.rikkei.jobmatch.ai;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import vn.rikkei.jobmatch.common.BusinessException;
 import vn.rikkei.jobmatch.job.Job;
 import vn.rikkei.jobmatch.job.JobRepository;
 
@@ -42,8 +43,22 @@ public class AiMatchService {
         List<Job> openJobs = jobRepository.findByStatusOrderByIdAsc("OPEN");
         String systemPrompt = buildSystemPrompt(openJobs, limit);
         String userPrompt = "CV của ứng viên:\n" + req.cv();
-        String rawResponse = llmClient.chatCompletions(systemPrompt, userPrompt);
-        return llmOutputParser.parse(rawResponse, openJobs, limit, model);
+        return callAndParseWithSingleRetry(systemPrompt, userPrompt, openJobs, limit);
+    }
+
+    private MatchResponse callAndParseWithSingleRetry(String systemPrompt, String userPrompt,
+                                                      List<Job> openJobs, int limit) {
+        try {
+            String rawResponse = llmClient.chatCompletions(systemPrompt, userPrompt);
+            return llmOutputParser.parse(rawResponse, openJobs, limit, model);
+        } catch (BusinessException ex) {
+            if (!"AI_BAD_OUTPUT".equals(ex.getCode())) {
+                throw ex;
+            }
+            // Nếu mô hình trả JSON hỏng lần đầu, gọi lại đúng 1 lần trước khi trả 502
+            String retryRaw = llmClient.chatCompletions(systemPrompt, userPrompt);
+            return llmOutputParser.parse(retryRaw, openJobs, limit, model);
+        }
     }
 
     private String buildSystemPrompt(List<Job> openJobs, int limit) {
