@@ -64,6 +64,14 @@ public class LlmClient {
                     .build();
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() == 429) {
+                long waitSeconds = parseRetryAfterSeconds(response);
+                log.warn("Dich vu LLM gioi han tan suat 429, cho {} giay roi thu lai", waitSeconds);
+                if (waitSeconds > 0) {
+                    Thread.sleep(waitSeconds * 1000L);
+                }
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("Dich vu LLM tra ma HTTP {}", response.statusCode());
                 throw unavailable();
@@ -77,6 +85,23 @@ public class LlmClient {
         } catch (Exception ex) {
             log.warn("Loi ket noi dich vu LLM: {}", ex.getClass().getSimpleName());
             throw unavailable();
+        }
+    }
+
+    private long parseRetryAfterSeconds(HttpResponse<String> response) {
+        String header = response.headers().firstValue("Retry-After").orElse(null);
+        if (header == null || header.isBlank()) {
+            return 1L;
+        }
+        try {
+            long seconds = Long.parseLong(header.trim());
+            if (seconds < 0) {
+                return 1L;
+            }
+            return Math.min(3L, seconds);
+        } catch (NumberFormatException ex) {
+            // Retry-After không phải số giây hợp lệ thì chờ mặc định 1 giây
+            return 1L;
         }
     }
 

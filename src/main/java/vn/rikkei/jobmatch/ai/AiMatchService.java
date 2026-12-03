@@ -1,6 +1,7 @@
 package vn.rikkei.jobmatch.ai;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import vn.rikkei.jobmatch.common.BusinessException;
@@ -9,6 +10,9 @@ import vn.rikkei.jobmatch.job.JobRepository;
 
 @Service
 public class AiMatchService {
+
+    private static final long CACHE_TTL_MILLIS = 10 * 60 * 1000L;
+    private static final int CACHE_CLEANUP_THRESHOLD = 200;
 
     public static final String SYSTEM_PROMPT_TEMPLATE = """
             Bạn là trợ lý tuyển dụng của cổng việc làm JobMatch. Nhiệm vụ: đọc CV của ứng viên (nằm trong tin nhắn người dùng), rút ra kỹ năng, ước lượng cấp độ và chọn các tin tuyển dụng phù hợp nhất.
@@ -27,6 +31,7 @@ public class AiMatchService {
     private final LlmClient llmClient;
     private final LlmOutputParser llmOutputParser;
     private final String model;
+    private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public AiMatchService(JobRepository jobRepository,
                           LlmClient llmClient,
@@ -40,10 +45,35 @@ public class AiMatchService {
 
     public MatchResponse match(MatchRequest req) {
         int limit = req.limit() == null ? 3 : req.limit();
+        String cacheKey = req.cv().trim() + "|" + limit;
+        long now = System.currentTimeMillis();
+        CacheEntry cached = cache.get(cacheKey);
+        if (cached != null) {
+            if (cached.expiresAtMillis() > now) {
+                return cached.response();
+            }
+            cache.remove(cacheKey, cached);
+        }
+
         List<Job> openJobs = jobRepository.findByStatusOrderByIdAsc("OPEN");
         String systemPrompt = buildSystemPrompt(openJobs, limit);
+        // CV chỉ nằm nguyên văn ở tin nhắn user để chống prompt injection từ nội dung CV
         String userPrompt = "CV của ứng viên:\n" + req.cv();
-        return callAndParseWithSingleRetry(systemPrompt, userPrompt, openJobs, limit);
+        MatchResponse response = callAndParseWithSingleRetry(systemPrompt, userPrompt, openJobs, limit);
+
+        long currentNow = System.currentTimeMillis();
+        if (cache.size() > CACHE_CLEANUP_THRESHOLD) {
+            cache.entrySet().removeIf(entry -> entry.getValue().expiresAtMillis() <= currentNow);
+        }
+        cache.put(cacheKey, new CacheEntry(response, currentNow + CACHE_TTL_MILLIS));
+        return response;
+    }
+
+    public void clearCache() {
+        cache.clear();
+    }
+
+    private record CacheEntry(MatchResponse response, long expiresAtMillis) {
     }
 
     private MatchResponse callAndParseWithSingleRetry(String systemPrompt, String userPrompt,
