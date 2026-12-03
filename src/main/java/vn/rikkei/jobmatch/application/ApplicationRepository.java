@@ -10,4 +10,6 @@ public interface ApplicationRepository extends JpaRepository<JobApplication, Lon
     List<JobApplication> findByJobIdOrderByAppliedAtAscIdAsc(Long jobId);
 
     List<JobApplication> findByJobIdAndStatusOrderByAppliedAtAscIdAsc(Long jobId, String status);
+
+    long countByJobLevel(String level);
 }
