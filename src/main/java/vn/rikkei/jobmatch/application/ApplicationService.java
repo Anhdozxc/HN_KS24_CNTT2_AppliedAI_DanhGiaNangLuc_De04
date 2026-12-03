@@ -1,6 +1,8 @@
 package vn.rikkei.jobmatch.application;
 
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +14,14 @@ import vn.rikkei.jobmatch.job.JobRepository;
 @Service
 @Transactional
 public class ApplicationService {
+
+    // Bảng chuyển trạng thái hợp lệ: trạng thái hiện tại -> các trạng thái đích cho phép
+    private static final Map<String, Set<String>> ALLOWED_TRANSITIONS = Map.of(
+            "SUBMITTED", Set.of("REVIEWING", "REJECTED"),
+            "REVIEWING", Set.of("REJECTED", "HIRED"),
+            "REJECTED", Set.of(),
+            "HIRED", Set.of()
+    );
 
     private final ApplicationRepository applicationRepository;
     private final JobRepository jobRepository;
@@ -37,5 +47,22 @@ public class ApplicationService {
         a.setStatus("SUBMITTED");
         a.setAppliedAt(LocalDateTime.now().withNano(0));
         return ApplicationResponse.from(applicationRepository.save(a));
+    }
+
+    public ApplicationResponse updateStatus(Long id, UpdateStatusRequest req) {
+        JobApplication app = applicationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy hồ sơ id=" + id));
+        String targetStatus = req.status();
+        Set<String> allowed = ALLOWED_TRANSITIONS.getOrDefault(app.getStatus(), Set.of());
+        if (!allowed.contains(targetStatus)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "INVALID_TRANSITION",
+                    "Không thể chuyển trạng thái từ " + app.getStatus() + " sang " + targetStatus);
+        }
+        app.setStatus(targetStatus);
+        // Khi tuyển được ứng viên (HIRED), đóng tin tuyển dụng tương ứng trong cùng transaction
+        if ("HIRED".equals(targetStatus)) {
+            app.getJob().setStatus("CLOSED");
+        }
+        return ApplicationResponse.from(applicationRepository.save(app));
     }
 }
