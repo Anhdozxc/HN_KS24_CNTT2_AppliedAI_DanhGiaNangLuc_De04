@@ -10,7 +10,8 @@ import org.springframework.data.repository.query.Param;
 public interface JobRepository extends JpaRepository<Job, Long> {
 
     /** level, skill null nghĩa là không lọc. */
-    @Query("select j from Job j where (:level is null or j.level = :level) "
+    @Query("select j from Job j where j.status = 'OPEN' "
+            + "and (:level is null or j.level = :level) "
             + "and (:skill is null or lower(j.skills) like lower(concat('%', :skill, '%')))")
     Page<Job> search(@Param("level") String level, @Param("skill") String skill, Pageable pageable);
 
