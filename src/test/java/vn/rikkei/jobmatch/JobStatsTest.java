@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import vn.rikkei.jobmatch.application.ApplicationRepository;
@@ -34,6 +35,9 @@ class JobStatsTest {
 
     @Autowired
     private ApplicationRepository applicationRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void stats_duongDanThangPathVariableVaTraDungDuLieuMau() throws Exception {
@@ -79,5 +83,27 @@ class JobStatsTest {
                 .andExpect(jsonPath("$[*].level", contains("INTERN", "FRESHER", "JUNIOR", "MIDDLE")))
                 .andExpect(jsonPath("$[*].openJobs", contains(1, 1, 1, 0)))
                 .andExpect(jsonPath("$[*].applications", contains(1, 2, 1, 1)));
+    }
+
+    @Test
+    void duLieuKhacMau_themTinVaDoiCapDoCapNhatDungLocVaStats() throws Exception {
+        // Thêm tin OPEN và CLOSED bằng SQL trực tiếp để kiểm tra không viết cứng số liệu mẫu
+        jdbcTemplate.update(
+                "INSERT INTO jobs (title, company, level, skills, salary_min, salary_max, status, posted_at) "
+                        + "VALUES ('Middle Java Lead', 'ABC', 'MIDDLE', 'Java,Spring', 30000000, 40000000, 'OPEN', CURRENT_DATE)");
+        jdbcTemplate.update(
+                "INSERT INTO jobs (title, company, level, skills, salary_min, salary_max, status, posted_at) "
+                        + "VALUES ('Intern Closed Java', 'XYZ', 'INTERN', 'Java', 2000000, 3000000, 'CLOSED', CURRENT_DATE)");
+
+        // Tìm skill=java chỉ lấy các tin OPEN (2 tin cũ + 1 tin Middle mới = 3, không lấy tin Intern CLOSED)
+        mvc.perform(get("/api/jobs").param("skill", "java"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3));
+
+        // Stats phản ánh đúng tin MIDDLE OPEN mới thêm (openJobs=1)
+        mvc.perform(get("/api/jobs/stats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].level", contains("INTERN", "FRESHER", "JUNIOR", "MIDDLE")))
+                .andExpect(jsonPath("$[*].openJobs", contains(1, 2, 1, 1)));
     }
 }
